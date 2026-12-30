@@ -20,7 +20,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.spring
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
@@ -29,6 +36,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import coil.compose.AsyncImage
+import kotlinx.coroutines.launch
 import com.arkivanov.decompose.router.stack.push
 import com.arkivanov.essenty.lifecycle.ext.collectAsStateWithLifecycle
 import com.zhenxiang.realesrgan.UpscalingModel
@@ -146,6 +154,43 @@ fun HomePage(component: HomePageComponent) = component.viewModel.let { viewModel
             }
         )
     }
+}
+
+
+@Composable
+private fun Modifier.bounceScroll(): Modifier {
+    val offset = remember { Animatable(0f) }
+    val scope = rememberCoroutineScope()
+    val connection = remember {
+        object : NestedScrollConnection {
+            override fun onPostScroll(
+                consumed: Offset,
+                available: Offset,
+                source: NestedScrollSource
+            ): Offset {
+                if (available.y != 0f) {
+                    scope.launch {
+                        offset.snapTo((offset.value + available.y * 0.35f).coerceIn(-90f, 90f))
+                    }
+                }
+                return Offset.Zero
+            }
+
+            override suspend fun onPostFling(consumed: androidx.compose.ui.unit.Velocity, available: androidx.compose.ui.unit.Velocity): androidx.compose.ui.unit.Velocity {
+                offset.animateTo(0f, spring(dampingRatio = 0.45f, stiffness = 220f))
+                return super.onPostFling(consumed, available)
+            }
+        }
+    }
+    LaunchedEffect(offset.value) {
+        if (offset.value != 0f) {
+            kotlinx.coroutines.delay(90)
+            offset.animateTo(0f, spring(dampingRatio = 0.45f, stiffness = 220f))
+        }
+    }
+    return this
+        .nestedScroll(connection)
+        .graphicsLayer { translationY = offset.value }
 }
 
 @Composable
@@ -340,7 +385,7 @@ private fun StartScreen(
             Row(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(start = 24.dp, end = 24.dp, top = 112.dp, bottom = 24.dp),
+                    .padding(start = 24.dp, end = 24.dp, top = 132.dp, bottom = 24.dp),
                 horizontalArrangement = Arrangement.spacedBy(24.dp)
             ) {
                 SelectImagesCard(
@@ -365,9 +410,9 @@ private fun StartScreen(
             }
         } else {
             LazyColumn(
-                modifier = Modifier.fillMaxSize(),
+                modifier = Modifier.fillMaxSize().bounceScroll(),
                 contentPadding = PaddingValues(
-                    start = 16.dp, end = 16.dp, top = 104.dp, bottom = 16.dp
+                    start = 16.dp, end = 16.dp, top = 132.dp, bottom = 16.dp
                 ),
                 verticalArrangement = Arrangement.spacedBy(16.dp)
             ) {
@@ -472,7 +517,8 @@ private fun SelectModelScreen(
             Text(
                 text = stringResource(R.string.output_format_title),
                 style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.SemiBold
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurface
             )
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 OutputFormat.VALUES.forEach { format ->
@@ -490,7 +536,7 @@ private fun SelectModelScreen(
             Row(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(start = 24.dp, end = 24.dp, top = 112.dp, bottom = 128.dp),
+                    .padding(start = 24.dp, end = 24.dp, top = 132.dp, bottom = 128.dp),
                 horizontalArrangement = Arrangement.spacedBy(24.dp)
             ) {
                 Column(modifier = Modifier.weight(1f)) {
@@ -509,9 +555,9 @@ private fun SelectModelScreen(
             }
         } else {
             LazyColumn(
-                modifier = Modifier.fillMaxSize(),
+                modifier = Modifier.fillMaxSize().bounceScroll(),
                 contentPadding = PaddingValues(
-                    start = 16.dp, end = 16.dp, top = 104.dp, bottom = 128.dp
+                    start = 16.dp, end = 16.dp, top = 132.dp, bottom = 128.dp
                 ),
                 verticalArrangement = Arrangement.spacedBy(16.dp)
             ) {
@@ -563,7 +609,7 @@ private fun PendingThumbnails(
                         contentDescription = image.fileName,
                         contentScale = ContentScale.Crop,
                         modifier = Modifier
-                            .size(76.dp)
+                            .size(132.dp)
                             .clip(RoundedCornerShape(16.dp))
                     )
                     IconButton(
@@ -585,7 +631,7 @@ private fun PendingThumbnails(
             item {
                 Box(
                     modifier = Modifier
-                        .size(76.dp)
+                        .size(132.dp)
                         .clip(RoundedCornerShape(16.dp))
                         .background(MaterialTheme.colorScheme.surfaceVariant)
                         .clickable { onAddMore() },
@@ -623,7 +669,7 @@ private fun QueueScreen(
             Row(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(start = 24.dp, end = 24.dp, top = 112.dp, bottom = 128.dp),
+                    .padding(start = 24.dp, end = 24.dp, top = 132.dp, bottom = 128.dp),
                 horizontalArrangement = Arrangement.Center,
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -652,9 +698,9 @@ private fun QueueScreen(
             }
         } else {
             LazyColumn(
-                modifier = Modifier.fillMaxSize(),
+                modifier = Modifier.fillMaxSize().bounceScroll(),
                 contentPadding = PaddingValues(
-                    start = 16.dp, end = 16.dp, top = 104.dp, bottom = 128.dp
+                    start = 16.dp, end = 16.dp, top = 132.dp, bottom = 128.dp
                 ),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
