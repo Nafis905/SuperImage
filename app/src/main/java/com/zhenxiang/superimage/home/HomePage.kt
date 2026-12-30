@@ -1,74 +1,65 @@
 package com.zhenxiang.superimage.home
 
 import android.Manifest
-import android.annotation.SuppressLint
 import android.app.Activity
 import android.content.pm.PackageManager
-import android.content.res.Configuration
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.tooling.preview.Preview
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.ContextCompat
-import coil.request.ImageRequest
-import coil.transition.CrossfadeTransition
-import com.arkivanov.decompose.router.stack.StackNavigation
+import coil.compose.AsyncImage
 import com.arkivanov.decompose.router.stack.push
 import com.arkivanov.essenty.lifecycle.ext.collectAsStateWithLifecycle
 import com.zhenxiang.realesrgan.UpscalingModel
 import com.zhenxiang.superimage.BuildConfig
 import com.zhenxiang.superimage.R
+import com.zhenxiang.superimage.navigation.RootComponent
 import com.zhenxiang.superimage.shared.model.Changelog
-import com.zhenxiang.superimage.shared.model.DataState
 import com.zhenxiang.superimage.shared.model.InputImage
 import com.zhenxiang.superimage.shared.model.OutputFormat
-import com.zhenxiang.superimage.navigation.RootComponent
-import com.zhenxiang.superimage.ui.form.MonoDropDownMenu
-import com.zhenxiang.superimage.ui.mono.*
-import com.zhenxiang.superimage.ui.theme.*
-import com.zhenxiang.superimage.ui.utils.RowSpacer
-import com.zhenxiang.superimage.ui.utils.isLandscape
-import com.zhenxiang.superimage.utils.MimeType
-import com.zhenxiang.superimage.work.RealESRGANWorker
-import kotlinx.coroutines.flow.MutableStateFlow
-import java.io.File
-import java.util.*
+import com.zhenxiang.superimage.ui.mono.EllipsisText
+import com.zhenxiang.superimage.utils.IntentUtils
+import com.zhenxiang.superimage.utils.TimeUtils
+import kotlin.math.roundToInt
 
-@OptIn(ExperimentalMaterial3Api::class)
+private typealias QueueItem = HomePageComponent.QueueItem
+private typealias QueueStatus = HomePageComponent.QueueStatus
+
 @Composable
 fun HomePage(component: HomePageComponent) = component.viewModel.let { viewModel ->
-    val imagePicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) {
-        it?.let { viewModel.loadImage(it) }
-    }
-    val requestPermissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
-    }
-    val openOutputImageLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
-        viewModel.consumeWorkCompleted()
-    }
+    val imagePicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenMultipleDocuments()
+    ) { uris -> viewModel.loadImages(uris) }
+    val requestPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { }
 
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
         val context = LocalContext.current
         LaunchedEffect(Unit) {
-            if (
-                ContextCompat.checkSelfPermission(
-                    context,
-                    Manifest.permission.POST_NOTIFICATIONS
+            if (ContextCompat.checkSelfPermission(
+                    context, Manifest.permission.POST_NOTIFICATIONS
                 ) != PackageManager.PERMISSION_GRANTED
             ) {
                 requestPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
@@ -77,426 +68,882 @@ fun HomePage(component: HomePageComponent) = component.viewModel.let { viewModel
     }
 
     val activity = LocalContext.current as Activity
+    val pending by viewModel.pendingImagesFlow.collectAsStateWithLifecycle()
+    val queue by viewModel.queueFlow.collectAsStateWithLifecycle()
+    val paused by viewModel.pausedFlow.collectAsStateWithLifecycle()
+    val loading by viewModel.loadingImagesFlow.collectAsStateWithLifecycle()
+    val selectedModel by viewModel.selectedUpscalingModelFlow.collectAsStateWithLifecycle()
+    val selectedFormat by viewModel.selectedOutputFormatFlow.collectAsStateWithLifecycle()
 
-    BoxWithConstraints {
-        if (constraints.isLandscape) {
-            Scaffold(
-                contentWindowInsets = WindowInsets.safeDrawing
-            ) { padding ->
-                val topPadding = padding.calculateTopPadding()
-                val bottomPadding = padding.calculateBottomPadding()
-                val layoutDirection = LocalLayoutDirection.current
+    val pickImages = { imagePicker.launch(arrayOf("image/*")) }
 
-                Row {
-                    val selectedImageState by viewModel.selectedImageFlow.collectAsStateWithLifecycle()
-                    val baseModifier = Modifier
-                        .weight(1f)
-                        .fillMaxHeight()
-                        .padding(bottom = bottomPadding)
+    BoxWithConstraints(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
+    ) {
+        val wide = maxWidth >= 600.dp
+        when {
+            pending.isNotEmpty() || loading -> SelectModelScreen(
+                wide = wide,
+                pending = pending,
+                loading = loading,
+                selectedModel = selectedModel,
+                selectedFormat = selectedFormat,
+                onModelSelected = { viewModel.selectedUpscalingModelFlow.tryEmit(it) },
+                onFormatSelected = { viewModel.selectedOutputFormatFlow.tryEmit(it) },
+                onAddMore = pickImages,
+                onRemovePending = { viewModel.removePending(it) },
+                onBack = { viewModel.cancelPending() },
+                onAddToQueue = {
+                    viewModel.addPendingToQueue()
+                    viewModel.showReviewFlowConditionally(activity)
+                }
+            )
+            queue.isEmpty() -> StartScreen(
+                wide = wide,
+                selectedModel = selectedModel,
+                onModelSelected = { viewModel.selectedUpscalingModelFlow.tryEmit(it) },
+                onSelectImages = pickImages,
+                onSettings = { component.navigation.push(RootComponent.Config.Settings) }
+            )
+            else -> QueueScreen(
+                wide = wide,
+                queue = queue,
+                paused = paused,
+                onAddImages = pickImages,
+                onTogglePaused = { viewModel.togglePaused() },
+                onClearFinished = { viewModel.clearFinished() },
+                onRemoveItem = { viewModel.removeItem(it) },
+                onRetryItem = { viewModel.retryItem(it) },
+                onSettings = { component.navigation.push(RootComponent.Config.Settings) }
+            )
+        }
+    }
 
-                    ImagePreview(
-                        modifier = baseModifier.padding(
-                            top = topPadding,
-                            start = padding.calculateStartPadding(layoutDirection)
-                        ),
-                        selectedImageState = selectedImageState,
-                        selectedModelState = viewModel.selectedUpscalingModelFlow.collectAsStateWithLifecycle(),
-                    ) { imagePicker.launch(MimeType.IMAGE) }
+    val changelog by viewModel.showChangelogFlow.collectAsStateWithLifecycle()
+    if (changelog is Changelog.Show) {
+        AlertDialog(
+            onDismissRequest = { viewModel.showChangelogFlow.tryEmit(Changelog.Hide) },
+            title = { Text(stringResource(R.string.changelog_dialog_title)) },
+            text = {
+                LazyColumn {
+                    item {
+                        Text(
+                            stringResource(R.string.version_template, BuildConfig.VERSION_NAME),
+                            modifier = Modifier.padding(bottom = 12.dp)
+                        )
+                    }
+                    items((changelog as Changelog.Show).items) {
+                        Text(stringResource(R.string.changelog_item_template, it))
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { viewModel.showChangelogFlow.tryEmit(Changelog.Hide) }) {
+                    Text(stringResource(R.string.close))
+                }
+            }
+        )
+    }
+}
 
-                    Box(
-                        modifier = Modifier
-                            .fillMaxHeight()
-                            .width(BorderThickness.regular)
-                            .background(MaterialTheme.colorScheme.outline)
+@Composable
+private fun BlurBar(
+    modifier: Modifier = Modifier,
+    centered: Boolean = false,
+    content: @Composable RowScope.() -> Unit
+) {
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .shadow(8.dp)
+            .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.96f))
+            .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = if (centered) Arrangement.Center
+        else Arrangement.Start,
+        content = content
+    )
+}
+
+@Composable
+private fun TopBlurBar(
+    title: String,
+    onBack: (() -> Unit)? = null,
+    onSettings: (() -> Unit)? = null
+) {
+    BlurBar(
+        modifier = Modifier.windowInsetsPadding(
+            WindowInsets.safeDrawing.only(WindowInsetsSides.Top)
+        )
+    ) {
+        if (onBack != null) {
+            IconButton(onClick = onBack) {
+                Icon(
+                    painter = painterResource(R.drawable.ic_arrow_back_24),
+                    contentDescription = stringResource(R.string.back),
+                    tint = MaterialTheme.colorScheme.onSurface
+                )
+            }
+        } else {
+            Box(
+                modifier = Modifier
+                    .size(40.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(MaterialTheme.colorScheme.primary),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    painter = painterResource(R.drawable.ic_image_24),
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onPrimary
+                )
+            }
+            Spacer(Modifier.width(12.dp))
+        }
+        Text(
+            text = title,
+            style = MaterialTheme.typography.titleLarge,
+            fontWeight = FontWeight.SemiBold,
+            color = MaterialTheme.colorScheme.onSurface,
+            modifier = Modifier.weight(1f)
+        )
+        if (onSettings != null) {
+            IconButton(onClick = onSettings) {
+                Icon(
+                    painter = painterResource(R.drawable.ic_gear_24),
+                    contentDescription = stringResource(R.string.settings),
+                    tint = MaterialTheme.colorScheme.onSurface
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun PillButton(
+    text: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    filled: Boolean = true,
+    enabled: Boolean = true
+) {
+    if (filled) {
+        Button(
+            onClick = onClick,
+            modifier = modifier.height(52.dp),
+            enabled = enabled,
+            shape = CircleShape
+        ) { Text(text, maxLines = 1, softWrap = false) }
+    } else {
+        Button(
+            onClick = onClick,
+            modifier = modifier.height(52.dp),
+            enabled = enabled,
+            shape = CircleShape,
+            colors = ButtonDefaults.buttonColors(
+                containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                contentColor = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        ) { Text(text, maxLines = 1, softWrap = false) }
+    }
+}
+
+@Composable
+private fun modelContainerColor(model: UpscalingModel): Color = when (model) {
+    UpscalingModel.X2_PLUS -> MaterialTheme.colorScheme.secondaryContainer
+    UpscalingModel.X4_PLUS -> MaterialTheme.colorScheme.primaryContainer
+    UpscalingModel.X4_PLUS_ANIME -> MaterialTheme.colorScheme.tertiaryContainer
+}
+
+@Composable
+private fun ModelCard(
+    model: UpscalingModel,
+    selected: Boolean,
+    subtitle: String?,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
+    Card(
+        modifier = modifier
+            .clip(MaterialTheme.shapes.large)
+            .clickable { onClick() },
+        shape = MaterialTheme.shapes.large,
+        colors = CardDefaults.cardColors(
+            containerColor = if (selected) modelContainerColor(model)
+            else MaterialTheme.colorScheme.surface
+        )
+    ) {
+        Row(
+            modifier = Modifier.padding(16.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(44.dp)
+                    .clip(CircleShape)
+                    .background(MaterialTheme.colorScheme.surface),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    painter = painterResource(R.drawable.outline_auto_awesome_24),
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary
+                )
+            }
+            Spacer(Modifier.width(12.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = stringResource(model.labelRes),
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold
+                )
+                if (subtitle != null) {
+                    Text(
+                        text = subtitle,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
+                }
+            }
+            if (selected) {
+                Box(
+                    modifier = Modifier
+                        .size(28.dp)
+                        .clip(CircleShape)
+                        .background(MaterialTheme.colorScheme.primary),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = "✓",
+                        color = MaterialTheme.colorScheme.onPrimary,
+                        style = MaterialTheme.typography.titleMedium
+                    )
+                }
+            }
+        }
+    }
+}
 
-                    Column(
-                        modifier = baseModifier.padding(end = padding.calculateEndPadding(layoutDirection))
-                    ) {
-                        TopBar(
-                            component.navigation,
-                            MonoAppBarDefaults.windowInsets.only(WindowInsetsSides.Top)
-                        )
-                        Options(
-                            modifier = Modifier.fillMaxHeight(),
-                            upscalingModelFlow = viewModel.selectedUpscalingModelFlow,
-                            outputFormatFlow = viewModel.selectedOutputFormatFlow,
-                            selectedImageState = selectedImageState,
-                            onSelectImageClick = { imagePicker.launch(MimeType.IMAGE) },
-                            onUpscaleClick = {
-                                viewModel.upscale()
-                                viewModel.showReviewFlowConditionally(activity)
-                            }
-                        )
+@Composable
+private fun StartScreen(
+    wide: Boolean,
+    selectedModel: UpscalingModel,
+    onModelSelected: (UpscalingModel) -> Unit,
+    onSelectImages: () -> Unit,
+    onSettings: () -> Unit
+) {
+    Box(modifier = Modifier.fillMaxSize()) {
+        if (wide) {
+            Row(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(start = 24.dp, end = 24.dp, top = 112.dp, bottom = 24.dp),
+                horizontalArrangement = Arrangement.spacedBy(24.dp)
+            ) {
+                SelectImagesCard(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight(),
+                    onSelectImages = onSelectImages
+                )
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(16.dp)
+                ) {
+                    UpscalingModel.VALUES.forEach { model ->
+                        ModelCard(
+                            model = model,
+                            selected = model == selectedModel,
+                            subtitle = null,
+                            modifier = Modifier.fillMaxWidth()
+                        ) { onModelSelected(model) }
                     }
                 }
             }
         } else {
-            Scaffold(
-                topBar = { TopBar(component.navigation) },
-                contentWindowInsets = WindowInsets.safeDrawing
-            ) { padding ->
-                Column(modifier = Modifier.padding(padding)) {
-
-                    val selectedImageState by viewModel.selectedImageFlow.collectAsStateWithLifecycle()
-
-                    ImagePreview(
+            LazyColumn(
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(
+                    start = 16.dp, end = 16.dp, top = 104.dp, bottom = 16.dp
+                ),
+                verticalArrangement = Arrangement.spacedBy(16.dp)
+            ) {
+                item {
+                    SelectImagesCard(
                         modifier = Modifier
-                            .weight(1f, true)
-                            .fillMaxWidth(),
-                        selectedImageState = selectedImageState,
-                        selectedModelState = viewModel.selectedUpscalingModelFlow.collectAsStateWithLifecycle(),
-                    ) { imagePicker.launch(MimeType.IMAGE) }
-
-                    Options(
-                        modifier = Modifier.drawTopBorder(MaterialTheme.border.regular),
-                        upscalingModelFlow = viewModel.selectedUpscalingModelFlow,
-                        outputFormatFlow = viewModel.selectedOutputFormatFlow,
-                        selectedImageState = selectedImageState,
-                        onSelectImageClick = { imagePicker.launch(MimeType.IMAGE) },
-                        onUpscaleClick = {
-                            viewModel.upscale()
-                            viewModel.showReviewFlowConditionally(activity)
-                        }
+                            .fillMaxWidth()
+                            .height(280.dp),
+                        onSelectImages = onSelectImages
                     )
+                }
+                items(UpscalingModel.VALUES.toList()) { model ->
+                    ModelCard(
+                        model = model,
+                        selected = model == selectedModel,
+                        subtitle = null,
+                        modifier = Modifier.fillMaxWidth()
+                    ) { onModelSelected(model) }
                 }
             }
         }
-    }
-
-    val workProgressState by viewModel.workProgressFlow.collectAsStateWithLifecycle()
-
-    workProgressState?.let {
-        UpscalingWork(
-            inputData = it.first,
-            progress = it.second,
-            onDismissRequest = {
-                viewModel.consumeWorkCompleted()
-                if (it.second is RealESRGANWorker.Progress.Success) {
-                    viewModel.clearSelectedImage()
-                }
-            },
-            onCancelClicked = { viewModel.cancelWork() },
-            onRetryClicked = { viewModel.upscale() },
-            onOpenOutputImageClicked = { intent -> openOutputImageLauncher.launch(intent) }
-        )
-    }
-
-    val showChangelogState by viewModel.showChangelogFlow.collectAsStateWithLifecycle()
-    ChangelogDialog(showChangelogState) { viewModel.showChangelogFlow.tryEmit(Changelog.Hide) }
-}
-
-@Composable
-private fun ChangelogDialog(
-    changelog: Changelog,
-    onDismissRequest: () -> Unit
-) {
-    if (changelog != Changelog.Hide) {
-        MonoAlertDialog(
-            onDismissRequest = onDismissRequest,
-            properties = DialogProperties(
-                dismissOnClickOutside = true,
-                usePlatformDefaultWidth = false
-            ),
-            title = { Text(stringResource(id = R.string.changelog_dialog_title)) },
-            content = { padding, _ ->
-                LazyColumn(
-                    modifier = Modifier.weight(1f, false),
-                    contentPadding = padding
-                ) {
-                    item { Text(
-                        stringResource(id = R.string.version_template, BuildConfig.VERSION_NAME),
-                        modifier = Modifier.padding(bottom = MaterialTheme.spacing.level3)
-                    ) }
-                    if (changelog is Changelog.Show) {
-                        items(changelog.items) {
-                            Text(stringResource(id = R.string.changelog_item_template, it))
-                        }
-                    }
-                }
-            },
-            buttons = {
-                RowSpacer()
-                MonoCloseDialogButton(onDismissRequest)
-            }
+        TopBlurBar(
+            title = stringResource(R.string.app_name),
+            onSettings = onSettings
         )
     }
 }
 
 @Composable
-@Preview(showBackground = true)
-@Preview(showBackground = true, uiMode = Configuration.UI_MODE_NIGHT_YES)
-private fun ChangelogDialogPreview() = MonoTheme {
-    ChangelogDialog(
-        Changelog.Show(listOf("IDK", "Stuff happened"))
-    ) { }
-}
-
-@Composable
-private fun TopBar(
-    navigation: StackNavigation<RootComponent.Config>,
-    windowInsets: WindowInsets = MonoAppBarDefaults.windowInsets,
-) = MonoAppBar(
-    title = { Text(stringResource(id = R.string.app_name)) },
-    windowInsets = windowInsets
-) {
-    IconButton(
-        onClick = { navigation.push(RootComponent.Config.Settings) }
-    ) {
-        Icon(
-            painter = painterResource(id = R.drawable.ic_gear_24),
-            contentDescription = stringResource(id = R.string.settings)
-        )
-    }
-}
-
-@Composable
-private fun ImagePreview(
+private fun SelectImagesCard(
     modifier: Modifier = Modifier,
-    selectedImageState: DataState<InputImage, Unit>?,
-    selectedModelState: State<UpscalingModel>,
-    onSelectImageClick: () -> Unit
+    onSelectImages: () -> Unit
 ) {
-
-    val crossfadeTransition = remember { CrossfadeTransition.Factory(125) }
-
-    Column(
-        modifier = modifier.padding(vertical = MaterialTheme.spacing.level5),
-        verticalArrangement = Arrangement.Center,
-        horizontalAlignment = Alignment.CenterHorizontally
-    ) {
-        when (selectedImageState) {
-            is DataState.Success -> selectedImageState.data.let {
-                BlurShadowImage(
-                    model = ImageRequest.Builder(LocalContext.current)
-                        .data(it.tempFile)
-                        .transitionFactory(crossfadeTransition)
-                        .build(),
-                    contentDescription = it.fileName,
-                    modifier = Modifier.weight(1f, fill = false),
-                    imageModifier = Modifier
-                        .padding(
-                            start = MaterialTheme.spacing.level3,
-                            end = MaterialTheme.spacing.level3,
-                            bottom = MaterialTheme.spacing.level5,
-                        )
-                        .clip(MaterialTheme.shapes.large)
-                )
-
-                Text(
-                    text = stringResource(id = R.string.original_image_resolution_label, it.width, it.height)
-                )
-
-                val selectedModel by selectedModelState
-                Text(
-                    text = stringResource(
-                        id = R.string.output_image_resolution_label,
-                        it.width * selectedModel.scale,
-                        it.height * selectedModel.scale
-                    )
-                )
-
-                if (it.mayRunOutOfMemory(selectedModel)) {
-                    OutOfMemoryWarning()
-                }
-            }
-            else -> StartWizard(onSelectImageClick)
-        }
-    }
-}
-
-@Composable
-private fun OutOfMemoryWarning() = Row(
-    verticalAlignment = Alignment.CenterVertically
-) {
-    Icon(
-        modifier = Modifier
-            .padding(end = MaterialTheme.spacing.level3)
-            .size(MaterialTheme.typography.bodyLarge.fontSize.value.dp),
-        painter = painterResource(R.drawable.ic_exclamation_octagon_24),
-        contentDescription = null,
-        tint = MaterialTheme.colorScheme.error,
-    )
-    Text(
-        text = stringResource(R.string.out_of_memory_warning_hint),
-        color = MaterialTheme.colorScheme.error
-    )
-}
-
-@Composable
-@Preview(showBackground = true)
-@Preview(showBackground = true, uiMode = Configuration.UI_MODE_NIGHT_YES)
-private fun OutOfMemoryWarningPreview() = MonoTheme {
-    Surface(
-        modifier = Modifier.padding(MaterialTheme.spacing.level4)
-    ) {
-        OutOfMemoryWarning()
-    }
-}
-
-@Composable
-private fun ColumnScope.StartWizard(onSelectImageClick: () -> Unit) {
-    Text(
-        modifier = Modifier.padding(
-            bottom = MaterialTheme.spacing.level5
-        ),
-        text = stringResource(id = R.string.select_image_wizard_hint),
-        textAlign = TextAlign.Center,
-        style = MaterialTheme.typography.labelLarge,
-    )
-    MonoButton(onClick = onSelectImageClick) {
-        MonoButtonIcon(
-            painterResource(id = R.drawable.ic_image_24),
-            contentDescription = null
+    Card(
+        modifier = modifier,
+        shape = MaterialTheme.shapes.extraLarge,
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.primaryContainer
         )
-        EllipsisText(
-            stringResource(id = R.string.select_image_label)
-        )
-    }
-}
-
-@SuppressLint("UnusedMaterial3ScaffoldPaddingParameter")
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-@Preview(showBackground = true)
-@Preview(showBackground = true, uiMode = Configuration.UI_MODE_NIGHT_YES)
-private fun SetupWizardPreview() = MonoTheme {
-    Scaffold {
+    ) {
         Column(
             modifier = Modifier
-                .padding(MaterialTheme.spacing.level5)
-                .fillMaxSize(),
+                .fillMaxSize()
+                .padding(24.dp),
             verticalArrangement = Arrangement.Center,
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            StartWizard { }
-        }
-    }
-}
-
-@Composable
-private fun OutputFormatSelection(
-    modifier: Modifier = Modifier,
-    flow: MutableStateFlow<OutputFormat>
-) {
-
-    val selected by flow.collectAsStateWithLifecycle()
-
-    MonoDropDownMenu(
-        modifier = modifier,
-        value = selected,
-        label = { Text(stringResource(id = R.string.output_format_title)) },
-        options = OutputFormat.VALUES,
-        toStringAdapter = { it.formatName },
-    ) {
-        flow.tryEmit(it)
-    }
-}
-
-@Composable
-private fun ModelSelection(
-    modifier: Modifier = Modifier,
-    flow: MutableStateFlow<UpscalingModel>
-) {
-
-    val selected by flow.collectAsStateWithLifecycle()
-
-    MonoDropDownMenu(
-        modifier = modifier,
-        value = selected,
-        label = { Text(stringResource(id = R.string.selected_mode_label)) },
-        options = UpscalingModel.VALUES,
-        toStringAdapter = { stringResource(id = it.labelRes) },
-    ) {
-        flow.tryEmit(it)
-    }
-}
-
-@Composable
-private fun Options(
-    modifier: Modifier = Modifier,
-    upscalingModelFlow: MutableStateFlow<UpscalingModel>,
-    outputFormatFlow: MutableStateFlow<OutputFormat>,
-    selectedImageState: DataState<InputImage, Unit>?,
-    onSelectImageClick: () -> Unit,
-    onUpscaleClick: () -> Unit
-) {
-    Column(
-        modifier = modifier
-            .background(MaterialTheme.colorScheme.primaryContainer)
-            .padding(
-                horizontal = MaterialTheme.spacing.level3,
-                vertical = MaterialTheme.spacing.level4
-            ),
-        verticalArrangement = Arrangement.Bottom
-    ) {
-        Text(
-            modifier = Modifier.padding(
-                start = MaterialTheme.spacing.level3,
-                end = MaterialTheme.spacing.level3,
-                bottom = MaterialTheme.spacing.level4
-            ),
-            text = stringResource(id = R.string.upscaling_options_title),
-            style = MaterialTheme.typography.headlineSmall
-        )
-
-        Row(
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            ModelSelection(
-                modifier = Modifier
-                    .weight(1f)
-                    .padding(end = MaterialTheme.spacing.level4),
-                flow = upscalingModelFlow
+            Icon(
+                painter = painterResource(R.drawable.ic_image_24),
+                contentDescription = null,
+                modifier = Modifier.size(72.dp),
+                tint = MaterialTheme.colorScheme.primary
             )
-            OutputFormatSelection(
-                modifier = Modifier.weight(1f),
-                flow = outputFormatFlow
+            Spacer(Modifier.height(16.dp))
+            Text(
+                text = stringResource(R.string.select_images_label),
+                style = MaterialTheme.typography.headlineSmall,
+                fontWeight = FontWeight.SemiBold
+            )
+            Spacer(Modifier.height(24.dp))
+            PillButton(
+                text = stringResource(R.string.select_label),
+                onClick = onSelectImages,
+                modifier = Modifier.fillMaxWidth(0.8f)
             )
         }
+    }
+}
 
-        val imageSelected = selectedImageState is DataState.Success
-
-        Row(
-            modifier = Modifier
-                .padding(vertical = MaterialTheme.spacing.level5)
-                .fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            if (imageSelected) {
-                MonoButton(
-                    modifier = Modifier.padding(end = MaterialTheme.spacing.level4),
-                    onClick = onSelectImageClick
-                ) {
-                    MonoButtonIcon(
-                        painterResource(id = R.drawable.ic_image_24),
-                        contentDescription = null
-                    )
-                    EllipsisText(
-                        stringResource(id = R.string.change_image_label)
+@Composable
+private fun SelectModelScreen(
+    wide: Boolean,
+    pending: List<InputImage>,
+    loading: Boolean,
+    selectedModel: UpscalingModel,
+    selectedFormat: OutputFormat,
+    onModelSelected: (UpscalingModel) -> Unit,
+    onFormatSelected: (OutputFormat) -> Unit,
+    onAddMore: () -> Unit,
+    onRemovePending: (InputImage) -> Unit,
+    onBack: () -> Unit,
+    onAddToQueue: () -> Unit
+) {
+    Box(modifier = Modifier.fillMaxSize()) {
+        val first = pending.firstOrNull()
+        val modelCards: @Composable ColumnScope.() -> Unit = {
+            UpscalingModel.VALUES.forEach { model ->
+                ModelCard(
+                    model = model,
+                    selected = model == selectedModel,
+                    subtitle = first?.let {
+                        stringResource(
+                            R.string.resolution_template,
+                            it.width, it.height,
+                            it.width * model.scale, it.height * model.scale
+                        )
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                ) { onModelSelected(model) }
+            }
+            Spacer(Modifier.height(8.dp))
+            Text(
+                text = stringResource(R.string.output_format_title),
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                OutputFormat.VALUES.forEach { format ->
+                    PillButton(
+                        text = if (format == OutputFormat.JPEG) "JPG" else format.formatName,
+                        onClick = { onFormatSelected(format) },
+                        filled = format == selectedFormat,
+                        modifier = Modifier.width(110.dp)
                     )
                 }
-            } else {
-                RowSpacer()
             }
+        }
 
-            UpscaleButton(enabled = imageSelected, onClick = onUpscaleClick)
+        if (wide) {
+            Row(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(start = 24.dp, end = 24.dp, top = 112.dp, bottom = 128.dp),
+                horizontalArrangement = Arrangement.spacedBy(24.dp)
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    PendingThumbnails(
+                        pending = pending,
+                        loading = loading,
+                        onAddMore = onAddMore,
+                        onRemovePending = onRemovePending
+                    )
+                }
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(16.dp),
+                    content = modelCards
+                )
+            }
+        } else {
+            LazyColumn(
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(
+                    start = 16.dp, end = 16.dp, top = 104.dp, bottom = 128.dp
+                ),
+                verticalArrangement = Arrangement.spacedBy(16.dp)
+            ) {
+                item {
+                    PendingThumbnails(
+                        pending = pending,
+                        loading = loading,
+                        onAddMore = onAddMore,
+                        onRemovePending = onRemovePending
+                    )
+                }
+                item {
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(16.dp),
+                        content = modelCards
+                    )
+                }
+            }
+        }
+
+        TopBlurBar(
+            title = stringResource(R.string.select_model_title),
+            onBack = onBack
+        )
+        BlurBar(modifier = Modifier.align(Alignment.BottomCenter), centered = true) {
+            PillButton(
+                text = stringResource(R.string.add_to_queue_label),
+                onClick = onAddToQueue,
+                enabled = pending.isNotEmpty() && !loading,
+                modifier = Modifier.fillMaxWidth()
+            )
         }
     }
 }
 
 @Composable
-@Preview(showBackground = true)
-@Preview(showBackground = true, uiMode = Configuration.UI_MODE_NIGHT_YES)
-private fun OptionsPreview() = MonoTheme {
-    Surface {
-        Options(
-            upscalingModelFlow = MutableStateFlow(UpscalingModel.X4_PLUS),
-            outputFormatFlow = MutableStateFlow(OutputFormat.PNG),
-            selectedImageState = DataState.Success(InputImage("", File(""), 0, 0)),
-            onSelectImageClick = { },
-            onUpscaleClick = { }
+private fun PendingThumbnails(
+    pending: List<InputImage>,
+    loading: Boolean,
+    onAddMore: () -> Unit,
+    onRemovePending: (InputImage) -> Unit
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            items(pending) { image ->
+                Box {
+                    AsyncImage(
+                        model = image.tempFile,
+                        contentDescription = image.fileName,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier
+                            .size(76.dp)
+                            .clip(RoundedCornerShape(16.dp))
+                    )
+                    IconButton(
+                        onClick = { onRemovePending(image) },
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .size(28.dp)
+                            .clip(CircleShape)
+                            .background(MaterialTheme.colorScheme.surfaceVariant)
+                    ) {
+                        Icon(
+                            painter = painterResource(R.drawable.baseline_close_24),
+                            contentDescription = stringResource(R.string.close),
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+                }
+            }
+            item {
+                Box(
+                    modifier = Modifier
+                        .size(76.dp)
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(MaterialTheme.colorScheme.surfaceVariant)
+                        .clickable { onAddMore() },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text("+", style = MaterialTheme.typography.headlineMedium)
+                }
+            }
+        }
+        if (loading) {
+            LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+        }
+        Text(
+            text = stringResource(R.string.images_selected_template, pending.size),
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
         )
+    }
+}
+
+@Composable
+private fun QueueScreen(
+    wide: Boolean,
+    queue: List<QueueItem>,
+    paused: Boolean,
+    onAddImages: () -> Unit,
+    onTogglePaused: () -> Unit,
+    onClearFinished: () -> Unit,
+    onRemoveItem: (Long) -> Unit,
+    onRetryItem: (Long) -> Unit,
+    onSettings: () -> Unit
+) {
+    Box(modifier = Modifier.fillMaxSize()) {
+        if (wide) {
+            Row(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(start = 24.dp, end = 24.dp, top = 112.dp, bottom = 128.dp),
+                horizontalArrangement = Arrangement.Center,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(
+                    modifier = Modifier
+                        .width(320.dp)
+                        .fillMaxHeight(),
+                    verticalArrangement = Arrangement.spacedBy(
+                        16.dp, Alignment.CenterVertically
+                    )
+                ) {
+                    QueueSummary(queue)
+                    QueueCounts(queue)
+                }
+                Spacer(modifier = Modifier.width(24.dp))
+                LazyColumn(
+                    modifier = Modifier
+                        .weight(1f)
+                        .widthIn(max = 640.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    items(queue, key = { it.id }) { item ->
+                        QueueItemCard(item, onRemoveItem, onRetryItem)
+                    }
+                }
+            }
+        } else {
+            LazyColumn(
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(
+                    start = 16.dp, end = 16.dp, top = 104.dp, bottom = 128.dp
+                ),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                item { QueueSummary(queue) }
+                items(queue, key = { it.id }) { item ->
+                    QueueItemCard(item, onRemoveItem, onRetryItem)
+                }
+            }
+        }
+
+        TopBlurBar(
+            title = stringResource(R.string.app_name),
+            onSettings = onSettings
+        )
+        BlurBar(modifier = Modifier.align(Alignment.BottomCenter), centered = true) {
+            PillButton(
+                text = stringResource(R.string.add_label),
+                onClick = onAddImages,
+                filled = false,
+                modifier = Modifier.width(140.dp)
+            )
+            Spacer(Modifier.width(12.dp))
+            if (queue.any {
+                    it.status == QueueStatus.Done ||
+                        it.status == QueueStatus.Failed ||
+                        it.status == QueueStatus.Cancelled
+                }
+            ) {
+                PillButton(
+                    text = stringResource(R.string.clear_label),
+                    onClick = onClearFinished,
+                    filled = false,
+                    modifier = Modifier.width(110.dp)
+                )
+                Spacer(Modifier.width(12.dp))
+            }
+            PillButton(
+                text = stringResource(
+                    if (paused) R.string.resume_label else R.string.pause_label
+                ),
+                onClick = onTogglePaused,
+                modifier = Modifier.width(140.dp)
+            )
+        }
+    }
+}
+
+@Composable
+private fun QueueSummary(queue: List<QueueItem>) {
+    val done = queue.count { it.status == QueueStatus.Done }
+    val running = queue.firstOrNull { it.status == QueueStatus.Running }
+    val fraction = if (queue.isEmpty()) 0f else {
+        (done + (running?.progress?.coerceIn(0f, 100f)?.div(100f) ?: 0f)) / queue.size
+    }
+    Card(
+        shape = MaterialTheme.shapes.large,
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.primaryContainer
+        ),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = stringResource(R.string.queue_title),
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.weight(1f)
+                )
+                Text(
+                    text = "${(fraction * 100).roundToInt()}%",
+                    style = MaterialTheme.typography.headlineMedium,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+            Text(
+                text = stringResource(R.string.queue_done_template, done, queue.size),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            LinearProgressIndicator(
+                progress = fraction.coerceIn(0f, 1f),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(8.dp)
+                    .clip(CircleShape)
+            )
+        }
+    }
+}
+
+@Composable
+private fun QueueCounts(queue: List<QueueItem>) {
+    val rows = listOf(
+        R.string.status_done to queue.count { it.status == QueueStatus.Done },
+        R.string.status_upscaling to queue.count { it.status == QueueStatus.Running },
+        R.string.status_waiting to queue.count { it.status == QueueStatus.Waiting }
+    )
+    val containers = listOf(
+        MaterialTheme.colorScheme.secondaryContainer,
+        MaterialTheme.colorScheme.primaryContainer,
+        MaterialTheme.colorScheme.tertiaryContainer
+    )
+    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        rows.forEachIndexed { index, (labelRes, count) ->
+            Card(
+                shape = MaterialTheme.shapes.large,
+                colors = CardDefaults.cardColors(containerColor = containers[index]),
+                modifier = Modifier.weight(1f)
+            ) {
+                Column(
+                    modifier = Modifier.padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Text(
+                        text = stringResource(labelRes),
+                        style = MaterialTheme.typography.bodyMedium,
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                    Text(
+                        text = count.toString(),
+                        style = MaterialTheme.typography.headlineSmall,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun QueueItemCard(
+    item: QueueItem,
+    onRemoveItem: (Long) -> Unit,
+    onRetryItem: (Long) -> Unit
+) {
+    val context = LocalContext.current
+    Card(
+        shape = MaterialTheme.shapes.large,
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Row(
+            modifier = Modifier.padding(12.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            AsyncImage(
+                model = item.image.tempFile,
+                contentDescription = item.image.fileName,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier
+                    .size(72.dp)
+                    .clip(RoundedCornerShape(16.dp))
+            )
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    EllipsisText(
+                        text = item.image.fileName,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.weight(1f)
+                    )
+                    if (item.status == QueueStatus.Done) {
+                        Text(
+                            text = "✓",
+                            color = MaterialTheme.colorScheme.primary,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                    IconButton(
+                        onClick = { onRemoveItem(item.id) },
+                        modifier = Modifier.size(32.dp)
+                    ) {
+                        Icon(
+                            painter = painterResource(R.drawable.baseline_close_24),
+                            contentDescription = stringResource(R.string.close),
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
+                Text(
+                    text = statusText(item) + " · " + stringResource(item.model.labelRes),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = if (item.status == QueueStatus.Failed) {
+                        MaterialTheme.colorScheme.error
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    }
+                )
+                Text(
+                    text = stringResource(
+                        R.string.resolution_template,
+                        item.image.width, item.image.height,
+                        item.image.width * item.model.scale,
+                        item.image.height * item.model.scale
+                    ),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                if (item.status == QueueStatus.Running && item.progress < 0f) {
+                    LinearProgressIndicator(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(8.dp)
+                            .clip(CircleShape)
+                    )
+                } else {
+                    LinearProgressIndicator(
+                        progress = when (item.status) {
+                            QueueStatus.Done -> 1f
+                            QueueStatus.Running -> (item.progress / 100f).coerceIn(0f, 1f)
+                            else -> 0f
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(8.dp)
+                            .clip(CircleShape)
+                    )
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.End,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    if (item.status == QueueStatus.Done && item.outputUri != null) {
+                        Button(
+                            onClick = {
+                                context.startActivity(
+                                    IntentUtils.viewImageIntent(item.outputUri)
+                                )
+                            },
+                            shape = CircleShape,
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                                contentColor = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        ) {
+                            Text(stringResource(R.string.open))
+                        }
+                    }
+                    if (item.status == QueueStatus.Failed ||
+                        item.status == QueueStatus.Cancelled
+                    ) {
+                        Button(
+                            onClick = { onRetryItem(item.id) },
+                            shape = CircleShape,
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                                contentColor = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        ) {
+                            Text(stringResource(R.string.retry))
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun statusText(item: QueueItem): String {
+    val context = LocalContext.current
+    return when (item.status) {
+        QueueStatus.Waiting -> stringResource(R.string.status_waiting)
+        QueueStatus.Done -> stringResource(R.string.status_done)
+        QueueStatus.Failed -> stringResource(R.string.status_failed)
+        QueueStatus.Cancelled -> stringResource(R.string.status_cancelled)
+        QueueStatus.Running -> {
+            val base = stringResource(R.string.status_upscaling)
+            if (item.progress < 0f) {
+                base
+            } else if (item.estimatedMillisLeft > 0L) {
+                stringResource(
+                    R.string.progress_and_estimated_time_template,
+                    item.progress.roundToInt(),
+                    TimeUtils.periodToString(context, item.estimatedMillisLeft)
+                ).let { "$base $it" }
+            } else {
+                "$base ${item.progress.roundToInt()}%"
+            }
+        }
     }
 }

@@ -12,21 +12,7 @@ import com.zhenxiang.superimage.R
 
 val Typography: Typography
     @Composable get() {
-        val fontFamily = stringResource(R.string.font_family).let {
-            when (it) {
-                "source" -> FontFamily(
-                    Font(R.font.source_serif_pro_regular),
-                    Font(R.font.source_serif_pro_semibold, FontWeight.W600),
-                    Font(R.font.source_serif_pro_bold, FontWeight.Bold)
-                )
-                "crimson" -> FontFamily(
-                    Font(R.font.crimson_text_regular),
-                    Font(R.font.crimson_text_semibold, FontWeight.W600),
-                    Font(R.font.crimson_text_bold, FontWeight.Bold)
-                )
-                else -> throw IllegalStateException("Invalid font family for locale")
-            }
-        }
+        val fontFamily = FontFamily.Default
         
         return Typography(
             displayMedium = TextStyle(

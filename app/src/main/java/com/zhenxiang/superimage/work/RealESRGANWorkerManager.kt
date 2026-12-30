@@ -6,6 +6,7 @@ import androidx.lifecycle.MutableLiveData
 import androidx.lifecycle.ProcessLifecycleOwner
 import androidx.lifecycle.lifecycleScope
 import androidx.work.*
+import com.zhenxiang.realesrgan.JNIProgressTracker
 import com.zhenxiang.superimage.playstore.AppTracker
 import com.zhenxiang.superimage.tracking.AppReviewTracking
 import kotlinx.coroutines.Dispatchers
@@ -99,7 +100,12 @@ class RealESRGANWorkerManager(
         }
     }
 
+    fun setPaused(paused: Boolean) {
+        JNIProgressTracker.paused = paused
+    }
+
     fun cancelWork() {
+        JNIProgressTracker.paused = false
         appTracker.trackAction("cancel_upscale_image")
         workManager.cancelUniqueWork(UNIQUE_WORK_ID)
     }

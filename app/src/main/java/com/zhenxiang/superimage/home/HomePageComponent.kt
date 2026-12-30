@@ -16,7 +16,6 @@ import com.zhenxiang.superimage.datastore.SETTINGS_DATA_STORE_QUALIFIER
 import com.zhenxiang.superimage.datastore.writeIntIdentifiable
 import com.zhenxiang.superimage.intent.InputImageIntentManager
 import com.zhenxiang.superimage.shared.model.Changelog
-import com.zhenxiang.superimage.shared.model.DataState
 import com.zhenxiang.superimage.shared.model.InputImage
 import com.zhenxiang.superimage.shared.model.OutputFormat
 import com.zhenxiang.superimage.navigation.ChildComponent
@@ -40,6 +39,7 @@ import org.koin.core.component.inject
 import timber.log.Timber
 import java.io.File
 import java.io.InputStream
+import java.util.concurrent.atomic.AtomicLong
 
 class HomePageComponent(
     componentContext: ComponentContext,
@@ -47,6 +47,19 @@ class HomePageComponent(
 ): ChildComponent<HomePageComponent.ViewModel>(componentContext, navigation) {
 
     override val viewModel = getViewModel(::ViewModel)
+
+    enum class QueueStatus { Waiting, Running, Done, Failed, Cancelled }
+
+    data class QueueItem(
+        val id: Long,
+        val image: InputImage,
+        val model: UpscalingModel,
+        val format: OutputFormat,
+        val status: QueueStatus = QueueStatus.Waiting,
+        val progress: Float = 0f,
+        val estimatedMillisLeft: Long = -1L,
+        val outputUri: Uri? = null
+    )
 
     class ViewModel: ChildComponent.ViewModel(), KoinComponent {
 
@@ -61,31 +74,25 @@ class HomePageComponent(
         private val outputFormatPrefKey = intPreferencesKey("output_format")
         private val upscalingModelPrefKey = intPreferencesKey("upscaling_model")
 
-        private val _selectedImageFlow: MutableStateFlow<DataState<InputImage, Unit>?>
+        private val nextId = AtomicLong(1L)
+        private var cancellingId: Long? = null
 
         val selectedOutputFormatFlow: MutableStateFlow<OutputFormat>
         val selectedUpscalingModelFlow: MutableStateFlow<UpscalingModel>
-        val selectedImageFlow: StateFlow<DataState<InputImage, Unit>?>
-        val workProgressFlow = realESRGANWorkerManager.workProgressFlow
-
+        val pendingImagesFlow = MutableStateFlow<List<InputImage>>(emptyList())
+        val loadingImagesFlow = MutableStateFlow(false)
+        val queueFlow = MutableStateFlow<List<QueueItem>>(emptyList())
+        val pausedFlow = MutableStateFlow(false)
         val showChangelogFlow: MutableStateFlow<Changelog>
 
         init {
-            val inputData = workProgressFlow.value?.first
-            if (inputData != null) {
-                _selectedImageFlow = MutableStateFlow(DataState.Success(inputData.toInputImage(context)))
-                selectedOutputFormatFlow = MutableStateFlow(inputData.outputFormat)
-                selectedUpscalingModelFlow = MutableStateFlow(inputData.upscalingModel)
-            } else {
-                _selectedImageFlow = MutableStateFlow(null)
-                val prefs = runBlocking { dataStore.data.first() }
-                selectedOutputFormatFlow = MutableStateFlow(
-                    OutputFormat.fromId(prefs[outputFormatPrefKey]) ?: OutputFormat.PNG
-                )
-                selectedUpscalingModelFlow = MutableStateFlow(
-                    UpscalingModel.fromId(prefs[upscalingModelPrefKey]) ?: UpscalingModel.X2_PLUS
-                )
-            }
+            val prefs = runBlocking { dataStore.data.first() }
+            selectedOutputFormatFlow = MutableStateFlow(
+                OutputFormat.fromId(prefs[outputFormatPrefKey]) ?: OutputFormat.PNG
+            )
+            selectedUpscalingModelFlow = MutableStateFlow(
+                UpscalingModel.fromId(prefs[upscalingModelPrefKey]) ?: UpscalingModel.X2_PLUS
+            )
             viewModelScope.launch(Dispatchers.IO) {
                 selectedOutputFormatFlow.collect {
                     dataStore.writeIntIdentifiable(outputFormatPrefKey, it)
@@ -96,19 +103,15 @@ class HomePageComponent(
                     dataStore.writeIntIdentifiable(upscalingModelPrefKey, it)
                 }
             }
-            selectedImageFlow = _selectedImageFlow
 
             viewModelScope.launch {
+                realESRGANWorkerManager.workProgressFlow.collect { work ->
+                    onWorkProgress(work)
+                }
+            }
+            viewModelScope.launch {
                 inputImageIntentManager.imageUriFlow.collect {
-                    when (realESRGANWorkerManager.workProgressFlow.value?.second) {
-                        is RealESRGANWorker.Progress.Running -> {}
-                        is RealESRGANWorker.Progress.Failed, is RealESRGANWorker.Progress.Success -> {
-                            consumeWorkCompleted()
-                            clearSelectedImage()
-                            loadImage(it)
-                        }
-                        null -> loadImage(it)
-                    }
+                    loadImages(listOf(it))
                 }
             }
 
@@ -123,7 +126,6 @@ class HomePageComponent(
             }
 
             setupShowReviewTracking()
-
             appTracker.trackViewScreen("home_page")
         }
 
@@ -132,7 +134,7 @@ class HomePageComponent(
                 if (appReviewTracking.shouldShowReviewFlow()) {
                     inAppReviewManager.prepareReviewInfo()
                 } else {
-                    workProgressFlow.collect {
+                    realESRGANWorkerManager.workProgressFlow.collect {
                         if (it?.second is RealESRGANWorker.Progress.Success && appReviewTracking.shouldShowReviewFlow()) {
                             inAppReviewManager.prepareReviewInfo()
                         }
@@ -141,21 +143,21 @@ class HomePageComponent(
             }
         }
 
-        fun loadImage(imageUri: Uri) {
-            _selectedImageFlow.apply {
-                val currentTempImageFile = (value as? DataState.Success)?.data?.tempFile
-                tryEmit(DataState.Loading())
-                viewModelScope.launch(Dispatchers.IO) {
-                    currentTempImageFile?.let { realESRGANWorkerManager.deleteTempImageFile(it) }
-                    createInputImage(imageUri)?.let {
-                        emit(DataState.Success(it))
-                    } ?: emit(DataState.Error(Unit))
+        fun loadImages(imageUris: List<Uri>) {
+            if (imageUris.isEmpty()) return
+            loadingImagesFlow.tryEmit(true)
+            viewModelScope.launch(Dispatchers.IO) {
+                val images = imageUris.mapNotNull { createInputImage(it) }
+                if (images.isNotEmpty()) {
+                    pendingImagesFlow.emit(pendingImagesFlow.value + images)
                 }
+                loadingImagesFlow.emit(false)
             }
         }
 
         private fun createInputImage(imageUri: Uri): InputImage? {
-            val imageFileName = DocumentFile.fromSingleUri(context, imageUri)?.name ?: return null
+            val imageFileName = DocumentFile.fromSingleUri(context, imageUri)?.name
+                ?: imageUri.lastPathSegment ?: return null
             val tempImageFile = context.contentResolver.openInputStream(imageUri)?.use {
                 copyToTempFile(it)
             } ?: return null
@@ -163,6 +165,10 @@ class HomePageComponent(
             options.inJustDecodeBounds = true
             tempImageFile.inputStream().use {
                 BitmapFactory.decodeStream(it, null, options)
+            }
+            if (options.outWidth <= 0 || options.outHeight <= 0) {
+                tempImageFile.delete()
+                return null
             }
             return InputImage(imageFileName, tempImageFile, options.outWidth, options.outHeight)
         }
@@ -173,25 +179,120 @@ class HomePageComponent(
             }
         }
 
-        fun upscale() = (selectedImageFlow.value as DataState.Success).data.let {
+        fun addPendingToQueue() {
+            val pending = pendingImagesFlow.value
+            if (pending.isEmpty()) return
+            pendingImagesFlow.tryEmit(emptyList())
+            val items = pending.map {
+                QueueItem(
+                    id = nextId.getAndIncrement(),
+                    image = it,
+                    model = selectedUpscalingModelFlow.value,
+                    format = selectedOutputFormatFlow.value
+                )
+            }
+            queueFlow.tryEmit(queueFlow.value + items)
+            startNext()
+        }
+
+        fun cancelPending() {
+            val pending = pendingImagesFlow.value
+            pendingImagesFlow.tryEmit(emptyList())
+            viewModelScope.launch(Dispatchers.IO) {
+                pending.forEach { realESRGANWorkerManager.deleteTempImageFile(it.tempFile) }
+            }
+        }
+
+        fun removePending(image: InputImage) {
+            pendingImagesFlow.tryEmit(pendingImagesFlow.value - image)
+            viewModelScope.launch(Dispatchers.IO) {
+                realESRGANWorkerManager.deleteTempImageFile(image.tempFile)
+            }
+        }
+
+        fun togglePaused() {
+            val paused = !pausedFlow.value
+            pausedFlow.value = paused
+            realESRGANWorkerManager.setPaused(paused)
+            if (!paused) startNext()
+        }
+
+        fun removeItem(id: Long) {
+            val item = queueFlow.value.firstOrNull { it.id == id } ?: return
+            if (item.status == QueueStatus.Running) {
+                cancellingId = id
+                realESRGANWorkerManager.cancelWork()
+                return
+            }
+            queueFlow.tryEmit(queueFlow.value.filterNot { it.id == id })
+            viewModelScope.launch(Dispatchers.IO) {
+                realESRGANWorkerManager.deleteTempImageFile(item.image.tempFile)
+            }
+        }
+
+        fun retryItem(id: Long) {
+            updateItem(id) {
+                it.copy(status = QueueStatus.Waiting, progress = 0f, estimatedMillisLeft = -1L, outputUri = null)
+            }
+            startNext()
+        }
+
+        fun clearFinished() {
+            val finished = queueFlow.value.filter {
+                it.status == QueueStatus.Done || it.status == QueueStatus.Failed || it.status == QueueStatus.Cancelled
+            }
+            queueFlow.tryEmit(queueFlow.value - finished.toSet())
+            viewModelScope.launch(Dispatchers.IO) {
+                finished.forEach { realESRGANWorkerManager.deleteTempImageFile(it.image.tempFile) }
+            }
+        }
+
+        private fun updateItem(id: Long, update: (QueueItem) -> QueueItem) {
+            queueFlow.tryEmit(queueFlow.value.map { if (it.id == id) update(it) else it })
+        }
+
+        private fun startNext() {
+            if (pausedFlow.value) return
+            if (queueFlow.value.any { it.status == QueueStatus.Running }) return
+            val next = queueFlow.value.firstOrNull { it.status == QueueStatus.Waiting } ?: return
+            updateItem(next.id) { it.copy(status = QueueStatus.Running, progress = 0f) }
             realESRGANWorkerManager.beginWork(
-                RealESRGANWorker.InputData(it.fileName, it.tempFile.name, selectedOutputFormatFlow.value, selectedUpscalingModelFlow.value)
+                RealESRGANWorker.InputData(
+                    next.image.fileName,
+                    next.image.tempFile.name,
+                    next.format,
+                    next.model
+                )
             )
         }
 
-        fun cancelWork() {
-            realESRGANWorkerManager.cancelWork()
-        }
-
-        fun consumeWorkCompleted() {
-            realESRGANWorkerManager.clearCurrentWorkProgress()
-        }
-
-        fun clearSelectedImage() = _selectedImageFlow.value.let {
-            _selectedImageFlow.tryEmit(null)
-            if (it is DataState.Success) {
-                viewModelScope.launch {
-                    realESRGANWorkerManager.deleteTempImageFile(it.data.tempFile)
+        private fun onWorkProgress(work: Pair<RealESRGANWorker.InputData, RealESRGANWorker.Progress>?) {
+            val running = queueFlow.value.firstOrNull { it.status == QueueStatus.Running } ?: return
+            if (work == null) {
+                if (cancellingId == running.id) {
+                    cancellingId = null
+                    updateItem(running.id) { it.copy(status = QueueStatus.Cancelled, progress = 0f) }
+                    realESRGANWorkerManager.clearCurrentWorkProgress()
+                    startNext()
+                }
+                return
+            }
+            if (work.first.tempFileName != running.image.tempFile.name) return
+            when (val progress = work.second) {
+                is RealESRGANWorker.Progress.Running -> updateItem(running.id) {
+                    it.copy(progress = progress.progress, estimatedMillisLeft = progress.estimatedMillisLeft)
+                }
+                is RealESRGANWorker.Progress.Success -> {
+                    updateItem(running.id) {
+                        it.copy(status = QueueStatus.Done, progress = 100f, outputUri = progress.outputFileUri)
+                    }
+                    realESRGANWorkerManager.clearCurrentWorkProgress()
+                    startNext()
+                }
+                is RealESRGANWorker.Progress.Failed -> {
+                    updateItem(running.id) { it.copy(status = QueueStatus.Failed, progress = 0f) }
+                    realESRGANWorkerManager.clearCurrentWorkProgress()
+                    startNext()
                 }
             }
         }
@@ -216,14 +317,5 @@ class HomePageComponent(
                 inAppReviewManager.launchReviewFlow(activity)
             }
         }
-    }
-}
-
-private fun RealESRGANWorker.InputData.toInputImage(context: Context) = with(RealESRGANWorkerManager.getTempFile(context, tempFileName)) {
-    inputStream().use {
-        val options = BitmapFactory.Options()
-        options.inJustDecodeBounds = true
-        BitmapFactory.decodeStream(it, null, options)
-        InputImage(originalFileName, this, options.outWidth, options.outHeight)
     }
 }

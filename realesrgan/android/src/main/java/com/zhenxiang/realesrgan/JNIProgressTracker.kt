@@ -14,6 +14,9 @@ class JNIProgressTracker {
 
     fun setProgress(value: Float, estimatedTime: Long) {
         _progressFlow.tryEmit(Progress(value, estimatedTime))
+        while (paused) {
+            Thread.sleep(200)
+        }
     }
 
     /**
@@ -23,6 +26,9 @@ class JNIProgressTracker {
     data class Progress(val value: Float, val estimatedMillisLeft: Long)
 
     companion object {
+        @Volatile
+        var paused: Boolean = false
+
         const val INDETERMINATE_PROGRESS = -1f
         const val INDETERMINATE_TIME = -1L
     }

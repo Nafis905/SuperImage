@@ -12,6 +12,10 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -35,7 +39,11 @@ fun SettingsPage(component: SettingsPageComponent) = Scaffold(
     topBar = { TopBar(component.navigation) },
     contentWindowInsets = WindowInsets.safeDrawing
 ) { padding ->
-    LazyColumn(modifier = Modifier.padding(padding)) {
+    LazyColumn(
+        modifier = Modifier.padding(padding),
+        contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
         item {
             SelectionPreferenceItem(
                 state = component.viewModel.themeMode,
@@ -105,19 +113,27 @@ fun SettingsPage(component: SettingsPageComponent) = Scaffold(
 }
 
 @Composable
-private fun TopBar(navigation: StackNavigation<RootComponent.Config>) = MonoAppBar(
-    title = { Text(stringResource(id = R.string.settings)) },
-    leadingIcon = {
-        IconButton(
-            onClick = { navigation.pop() }
-        ) {
-            Icon(
-                painter = painterResource(id = R.drawable.ic_arrow_back_24),
-                contentDescription = stringResource(id = R.string.back)
-            )
-        }
+private fun TopBar(navigation: StackNavigation<RootComponent.Config>) = Row(
+    modifier = Modifier
+        .fillMaxWidth()
+        .statusBarsPadding()
+        .padding(horizontal = 8.dp, vertical = 12.dp),
+    verticalAlignment = Alignment.CenterVertically
+) {
+    IconButton(onClick = { navigation.pop() }) {
+        Icon(
+            painter = painterResource(id = R.drawable.ic_arrow_back_24),
+            contentDescription = stringResource(id = R.string.back),
+            tint = MaterialTheme.colorScheme.onSurface
+        )
     }
-)
+    Text(
+        text = stringResource(id = R.string.settings),
+        style = MaterialTheme.typography.titleLarge,
+        fontWeight = FontWeight.SemiBold,
+        color = MaterialTheme.colorScheme.onSurface
+    )
+}
 
 @Composable
 private fun ListItem(
@@ -126,26 +142,43 @@ private fun ListItem(
     label: @Composable () -> Unit,
     content: @Composable () -> Unit,
     onClick: () -> Unit = {}
-) = Row(
+) = Card(
     modifier = modifier
-        .drawBottomBorder(MaterialTheme.border.thin)
         .fillMaxWidth()
-        .clickable(onClick = onClick)
-        .padding(MaterialTheme.spacing.level5),
-    verticalAlignment = Alignment.CenterVertically
+        .clip(MaterialTheme.shapes.large)
+        .clickable(onClick = onClick),
+    shape = MaterialTheme.shapes.large,
+    colors = CardDefaults.cardColors(
+        containerColor = MaterialTheme.colorScheme.surface
+    )
 ) {
-    val columnModifier = leadingIcon?.let {
-        it()
-        Modifier.padding(start = MaterialTheme.spacing.level4)
-    } ?: run {
-        Modifier
-    }
-    Column(modifier = columnModifier) {
-        ProvideTextStyle(
-            value = MaterialTheme.typography.headlineSmall,
-            content = label
-        )
-        content()
+    Row(
+        modifier = Modifier.padding(16.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        if (leadingIcon != null) {
+            Box(
+                modifier = Modifier
+                    .size(44.dp)
+                    .clip(MaterialTheme.shapes.medium),
+                contentAlignment = Alignment.Center
+            ) { leadingIcon() }
+            Spacer(Modifier.width(12.dp))
+        }
+        Column(modifier = Modifier.weight(1f)) {
+            ProvideTextStyle(
+                value = MaterialTheme.typography.titleMedium.copy(
+                    color = MaterialTheme.colorScheme.onSurface
+                ),
+                content = label
+            )
+            ProvideTextStyle(
+                value = MaterialTheme.typography.bodyMedium.copy(
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                ),
+                content = content
+            )
+        }
     }
 }
 
@@ -160,30 +193,51 @@ private fun <T: Identifiable<Int>> SelectionPreferenceDialog(
     val coroutineScope = rememberCoroutineScope()
     val selectedValue by state.state
 
-    MonoAlertDialog(
+    AlertDialog(
         onDismissRequest = onDismissRequest,
         title = title,
-        content = { padding, _ ->
-            LazyColumn(
-                modifier = Modifier.weight(1f, false),
-                contentPadding = padding
-            ) {
-                items(values) {
-                    MonoRadioButton(
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                values.forEach { value ->
+                    Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(),
-                        label = { Text(valueToString(it)) },
-                        selected = selectedValue == it.id
+                            .clip(MaterialTheme.shapes.large)
+                            .clickable {
+                                coroutineScope.launch { state.setValue(value.id) }
+                                onDismissRequest()
+                            }
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        coroutineScope.launch { state.setValue(it.id) }
-                        onDismissRequest()
+                        Text(
+                            text = valueToString(value),
+                            modifier = Modifier.weight(1f),
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        RadioButton(
+                            selected = selectedValue == value.id,
+                            onClick = {
+                                coroutineScope.launch { state.setValue(value.id) }
+                                onDismissRequest()
+                            }
+                        )
                     }
                 }
             }
         },
-        buttons = {
-            MonoCancelDialogButton(onClick = onDismissRequest)
+        confirmButton = {},
+        dismissButton = {
+            Button(
+                onClick = onDismissRequest,
+                shape = androidx.compose.foundation.shape.CircleShape,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                    contentColor = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            ) {
+                Text(stringResource(id = R.string.cancel))
+            }
         }
     )
 }

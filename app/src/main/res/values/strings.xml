@@ -44,6 +44,25 @@
     <string name="version_template">Version %1$s</string>
     <string name="changelog_item_template">- %1$s</string>
 
+    <string name="select_images_label">Select images</string>
+    <string name="select_model_title">Select model</string>
+    <string name="add_to_queue_label">Add to queue</string>
+    <string name="add_images_label">Add images</string>
+    <string name="add_label">Add</string>
+    <string name="select_label">Select</string>
+    <string name="queue_title">Queue</string>
+    <string name="queue_done_template">%1$d of %2$d done</string>
+    <string name="images_selected_template">%d images selected</string>
+    <string name="status_waiting">Waiting</string>
+    <string name="status_upscaling">Upscaling</string>
+    <string name="status_done">Done</string>
+    <string name="status_failed">Failed</string>
+    <string name="status_cancelled">Cancelled</string>
+    <string name="pause_label">Pause</string>
+    <string name="resume_label">Resume</string>
+    <string name="clear_label">Clear</string>
+    <string name="resolution_template">%1$dx%2$d \u2192 %3$dx%4$d</string>
+
     <string name="permission_denied_title">Permission denied</string>
     <string name="storage_permission_denied_desc">Please grant permission to write files on the device</string>
     <string name="storage_permission_denied_forever_desc">Please grant permission to write files on the device in the settings</string>
