@@ -6,6 +6,9 @@ import android.content.pm.PackageManager
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.border
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -202,8 +205,7 @@ private fun BlurBar(
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .shadow(8.dp)
-            .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.96f))
+            .background(Color.Transparent)
             .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
             .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -233,24 +235,17 @@ private fun TopBlurBar(
                 )
             }
         } else {
-            Box(
-                modifier = Modifier
-                    .size(40.dp)
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(MaterialTheme.colorScheme.primary),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    painter = painterResource(R.drawable.ic_image_24),
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onPrimary
-                )
-            }
-            Spacer(Modifier.width(12.dp))
+            Icon(
+                painter = painterResource(R.drawable.outline_auto_awesome_24),
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(20.dp)
+            )
+            Spacer(Modifier.width(8.dp))
         }
         Text(
             text = title,
-            style = MaterialTheme.typography.titleLarge,
+            style = MaterialTheme.typography.titleMedium,
             fontWeight = FontWeight.SemiBold,
             color = MaterialTheme.colorScheme.onSurface,
             modifier = Modifier.weight(1f)
@@ -278,14 +273,14 @@ private fun PillButton(
     if (filled) {
         Button(
             onClick = onClick,
-            modifier = modifier.height(52.dp),
+            modifier = modifier.height(48.dp),
             enabled = enabled,
             shape = CircleShape
         ) { Text(text, maxLines = 1, softWrap = false) }
     } else {
         Button(
             onClick = onClick,
-            modifier = modifier.height(52.dp),
+            modifier = modifier.height(48.dp),
             enabled = enabled,
             shape = CircleShape,
             colors = ButtonDefaults.buttonColors(
@@ -356,7 +351,7 @@ private fun ModelCard(
             if (selected) {
                 Box(
                     modifier = Modifier
-                        .size(28.dp)
+                        .size(24.dp)
                         .clip(CircleShape)
                         .background(MaterialTheme.colorScheme.primary),
                     contentAlignment = Alignment.Center
@@ -365,6 +360,118 @@ private fun ModelCard(
                         text = "✓",
                         color = MaterialTheme.colorScheme.onPrimary,
                         style = MaterialTheme.typography.titleMedium
+                    )
+                }
+            }
+        }
+    }
+}
+
+
+
+@Composable
+private fun WaveBackground() {
+    val color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.20f)
+    Canvas(modifier = Modifier.fillMaxSize()) {
+        val path = androidx.compose.ui.graphics.Path().apply {
+            moveTo(0f, size.height * 0.18f)
+            cubicTo(
+                size.width * 0.35f, size.height * 0.05f,
+                size.width * 0.55f, size.height * 0.30f,
+                size.width, size.height * 0.28f
+            )
+            lineTo(size.width, 0f)
+            lineTo(0f, 0f)
+            close()
+        }
+        drawPath(path, color)
+        val path2 = androidx.compose.ui.graphics.Path().apply {
+            moveTo(0f, size.height)
+            cubicTo(
+                size.width * 0.30f, size.height * 0.86f,
+                size.width * 0.65f, size.height * 0.95f,
+                size.width, size.height * 0.82f
+            )
+            lineTo(size.width, size.height)
+            close()
+        }
+        drawPath(path2, color.copy(alpha = 0.18f))
+    }
+}
+
+@Composable
+private fun BottomCard(content: @Composable ColumnScope.() -> Unit) {
+    Card(
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.surface
+        ),
+        elevation = CardDefaults.cardElevation(defaultElevation = 4.dp),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier.padding(20.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+            content = content
+        )
+    }
+}
+
+@Composable
+private fun ModelTiles(
+    selectedModel: UpscalingModel,
+    onModelSelected: (UpscalingModel) -> Unit
+) {
+    Text(
+        text = "Model",
+        style = MaterialTheme.typography.bodyMedium,
+        color = MaterialTheme.colorScheme.onSurfaceVariant
+    )
+    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        UpscalingModel.VALUES.forEach { model ->
+            val selected = model == selectedModel
+            Card(
+                modifier = Modifier
+                    .weight(1f)
+                    .height(80.dp)
+                    .clip(RoundedCornerShape(18.dp))
+                    .then(
+                        if (selected) Modifier.border(
+                            BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary),
+                            RoundedCornerShape(18.dp)
+                        ) else Modifier
+                    )
+                    .clickable { onModelSelected(model) },
+                shape = RoundedCornerShape(18.dp),
+                colors = CardDefaults.cardColors(
+                    containerColor = if (selected) {
+                        MaterialTheme.colorScheme.primaryContainer
+                    } else {
+                        MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
+                    }
+                )
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(10.dp),
+                    verticalArrangement = Arrangement.Center,
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Icon(
+                        painter = painterResource(R.drawable.outline_auto_awesome_24),
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(22.dp)
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        text = stringResource(model.labelRes),
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 2,
+                        textAlign = androidx.compose.ui.text.style.TextAlign.Center
                     )
                 }
             }
@@ -381,6 +488,7 @@ private fun StartScreen(
     onSettings: () -> Unit
 ) {
     Box(modifier = Modifier.fillMaxSize()) {
+        WaveBackground()
         if (wide) {
             Row(
                 modifier = Modifier
@@ -396,41 +504,28 @@ private fun StartScreen(
                 )
                 Column(
                     modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(16.dp)
+                    verticalArrangement = Arrangement.Bottom
                 ) {
-                    UpscalingModel.VALUES.forEach { model ->
-                        ModelCard(
-                            model = model,
-                            selected = model == selectedModel,
-                            subtitle = null,
-                            modifier = Modifier.fillMaxWidth()
-                        ) { onModelSelected(model) }
+                    BottomCard {
+                        ModelTiles(selectedModel, onModelSelected)
                     }
                 }
             }
         } else {
-            LazyColumn(
-                modifier = Modifier.fillMaxSize().bounceScroll(),
-                contentPadding = PaddingValues(
-                    start = 16.dp, end = 16.dp, top = 132.dp, bottom = 16.dp
-                ),
-                verticalArrangement = Arrangement.spacedBy(16.dp)
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(top = 132.dp)
             ) {
-                item {
-                    SelectImagesCard(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(280.dp),
-                        onSelectImages = onSelectImages
-                    )
-                }
-                items(UpscalingModel.VALUES.toList()) { model ->
-                    ModelCard(
-                        model = model,
-                        selected = model == selectedModel,
-                        subtitle = null,
-                        modifier = Modifier.fillMaxWidth()
-                    ) { onModelSelected(model) }
+                SelectImagesCard(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(340.dp),
+                    onSelectImages = onSelectImages
+                )
+                Spacer(Modifier.weight(1f))
+                BottomCard {
+                    ModelTiles(selectedModel, onModelSelected)
                 }
             }
         }
@@ -450,7 +545,7 @@ private fun SelectImagesCard(
         modifier = modifier,
         shape = MaterialTheme.shapes.extraLarge,
         colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.primaryContainer
+            containerColor = Color.Transparent
         )
     ) {
         Column(
@@ -463,20 +558,27 @@ private fun SelectImagesCard(
             Icon(
                 painter = painterResource(R.drawable.ic_image_24),
                 contentDescription = null,
-                modifier = Modifier.size(72.dp),
+                modifier = Modifier.size(56.dp),
                 tint = MaterialTheme.colorScheme.primary
             )
             Spacer(Modifier.height(16.dp))
             Text(
                 text = stringResource(R.string.select_images_label),
                 style = MaterialTheme.typography.headlineSmall,
-                fontWeight = FontWeight.SemiBold
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            Spacer(Modifier.height(8.dp))
+            Text(
+                text = "JPG, PNG up to 20 MB",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
             )
             Spacer(Modifier.height(24.dp))
             PillButton(
-                text = stringResource(R.string.select_label),
+                text = stringResource(R.string.select_label) + "  +",
                 onClick = onSelectImages,
-                modifier = Modifier.fillMaxWidth(0.8f)
+                modifier = Modifier.fillMaxWidth(0.62f)
             )
         }
     }
@@ -497,38 +599,68 @@ private fun SelectModelScreen(
     onAddToQueue: () -> Unit
 ) {
     Box(modifier = Modifier.fillMaxSize()) {
+        WaveBackground()
         val first = pending.firstOrNull()
         val modelCards: @Composable ColumnScope.() -> Unit = {
-            UpscalingModel.VALUES.forEach { model ->
-                ModelCard(
-                    model = model,
-                    selected = model == selectedModel,
-                    subtitle = first?.let {
-                        stringResource(
+            BottomCard {
+                Text(
+                    text = "Format",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(CircleShape)
+                        .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f))
+                        .padding(4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    OutputFormat.VALUES.forEach { format ->
+                        Button(
+                            onClick = { onFormatSelected(format) },
+                            modifier = Modifier.weight(1f).height(44.dp),
+                            shape = CircleShape,
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = if (format == selectedFormat) {
+                                    MaterialTheme.colorScheme.onSurface
+                                } else {
+                                    Color.Transparent
+                                },
+                                contentColor = if (format == selectedFormat) {
+                                    MaterialTheme.colorScheme.surface
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                }
+                            )
+                        ) {
+                            Text(
+                                if (format == OutputFormat.JPEG) "JPEG" else format.formatName,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        }
+                    }
+                }
+                ModelTiles(selectedModel, onModelSelected)
+                first?.let {
+                    Text(
+                        text = stringResource(
                             R.string.resolution_template,
                             it.width, it.height,
-                            it.width * model.scale, it.height * model.scale
-                        )
-                    },
-                    modifier = Modifier.fillMaxWidth()
-                ) { onModelSelected(model) }
-            }
-            Spacer(Modifier.height(8.dp))
-            Text(
-                text = stringResource(R.string.output_format_title),
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.SemiBold,
-                color = MaterialTheme.colorScheme.onSurface
-            )
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                OutputFormat.VALUES.forEach { format ->
-                    PillButton(
-                        text = if (format == OutputFormat.JPEG) "JPG" else format.formatName,
-                        onClick = { onFormatSelected(format) },
-                        filled = format == selectedFormat,
-                        modifier = Modifier.width(110.dp)
+                            it.width * selectedModel.scale,
+                            it.height * selectedModel.scale
+                        ),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
+                PillButton(
+                    text = "✦  " + stringResource(R.string.add_to_queue_label),
+                    onClick = onAddToQueue,
+                    enabled = pending.isNotEmpty() && !loading,
+                    modifier = Modifier.fillMaxWidth()
+                )
             }
         }
 
@@ -536,7 +668,7 @@ private fun SelectModelScreen(
             Row(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(start = 24.dp, end = 24.dp, top = 132.dp, bottom = 128.dp),
+                    .padding(start = 24.dp, end = 24.dp, top = 132.dp, bottom = 24.dp),
                 horizontalArrangement = Arrangement.spacedBy(24.dp)
             ) {
                 Column(modifier = Modifier.weight(1f)) {
@@ -554,27 +686,24 @@ private fun SelectModelScreen(
                 )
             }
         } else {
-            LazyColumn(
-                modifier = Modifier.fillMaxSize().bounceScroll(),
-                contentPadding = PaddingValues(
-                    start = 16.dp, end = 16.dp, top = 132.dp, bottom = 128.dp
-                ),
-                verticalArrangement = Arrangement.spacedBy(16.dp)
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(top = 132.dp)
             ) {
-                item {
+                Box(modifier = Modifier.padding(horizontal = 16.dp)) {
                     PendingThumbnails(
-                        pending = pending,
-                        loading = loading,
-                        onAddMore = onAddMore,
+                    pending = pending,
+                    loading = loading,
+                    onAddMore = onAddMore,
                         onRemovePending = onRemovePending
                     )
                 }
-                item {
-                    Column(
-                        verticalArrangement = Arrangement.spacedBy(16.dp),
-                        content = modelCards
-                    )
-                }
+                Spacer(Modifier.weight(1f))
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(16.dp),
+                    content = modelCards
+                )
             }
         }
 
@@ -582,14 +711,6 @@ private fun SelectModelScreen(
             title = stringResource(R.string.select_model_title),
             onBack = onBack
         )
-        BlurBar(modifier = Modifier.align(Alignment.BottomCenter), centered = true) {
-            PillButton(
-                text = stringResource(R.string.add_to_queue_label),
-                onClick = onAddToQueue,
-                enabled = pending.isNotEmpty() && !loading,
-                modifier = Modifier.fillMaxWidth()
-            )
-        }
     }
 }
 
@@ -601,6 +722,17 @@ private fun PendingThumbnails(
     onRemovePending: (InputImage) -> Unit
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        pending.firstOrNull()?.let { image ->
+            AsyncImage(
+                model = image.tempFile,
+                contentDescription = image.fileName,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(220.dp)
+                    .clip(RoundedCornerShape(20.dp))
+            )
+        }
         LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             items(pending) { image ->
                 Box {
@@ -609,14 +741,14 @@ private fun PendingThumbnails(
                         contentDescription = image.fileName,
                         contentScale = ContentScale.Crop,
                         modifier = Modifier
-                            .size(132.dp)
+                            .size(64.dp)
                             .clip(RoundedCornerShape(16.dp))
                     )
                     IconButton(
                         onClick = { onRemovePending(image) },
                         modifier = Modifier
                             .align(Alignment.TopEnd)
-                            .size(28.dp)
+                            .size(24.dp)
                             .clip(CircleShape)
                             .background(MaterialTheme.colorScheme.surfaceVariant)
                     ) {
@@ -631,13 +763,13 @@ private fun PendingThumbnails(
             item {
                 Box(
                     modifier = Modifier
-                        .size(132.dp)
+                        .size(64.dp)
                         .clip(RoundedCornerShape(16.dp))
                         .background(MaterialTheme.colorScheme.surfaceVariant)
                         .clickable { onAddMore() },
                     contentAlignment = Alignment.Center
                 ) {
-                    Text("+", style = MaterialTheme.typography.headlineMedium)
+                    Text("+", style = MaterialTheme.typography.headlineMedium, color = MaterialTheme.colorScheme.onSurface)
                 }
             }
         }
@@ -665,11 +797,12 @@ private fun QueueScreen(
     onSettings: () -> Unit
 ) {
     Box(modifier = Modifier.fillMaxSize()) {
+        WaveBackground()
         if (wide) {
             Row(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(start = 24.dp, end = 24.dp, top = 132.dp, bottom = 128.dp),
+                    .padding(start = 24.dp, end = 24.dp, top = 132.dp, bottom = 24.dp),
                 horizontalArrangement = Arrangement.Center,
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -700,7 +833,7 @@ private fun QueueScreen(
             LazyColumn(
                 modifier = Modifier.fillMaxSize().bounceScroll(),
                 contentPadding = PaddingValues(
-                    start = 16.dp, end = 16.dp, top = 132.dp, bottom = 128.dp
+                    start = 16.dp, end = 16.dp, top = 132.dp, bottom = 24.dp
                 ),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
@@ -715,12 +848,14 @@ private fun QueueScreen(
             title = stringResource(R.string.app_name),
             onSettings = onSettings
         )
-        BlurBar(modifier = Modifier.align(Alignment.BottomCenter), centered = true) {
+        Box(modifier = Modifier.align(Alignment.BottomCenter)) {
+            BottomCard {
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             PillButton(
                 text = stringResource(R.string.add_label),
                 onClick = onAddImages,
                 filled = false,
-                modifier = Modifier.width(140.dp)
+                modifier = Modifier.weight(1f)
             )
             Spacer(Modifier.width(12.dp))
             if (queue.any {
@@ -733,7 +868,7 @@ private fun QueueScreen(
                     text = stringResource(R.string.clear_label),
                     onClick = onClearFinished,
                     filled = false,
-                    modifier = Modifier.width(110.dp)
+                    modifier = Modifier.weight(1f)
                 )
                 Spacer(Modifier.width(12.dp))
             }
@@ -742,8 +877,10 @@ private fun QueueScreen(
                     if (paused) R.string.resume_label else R.string.pause_label
                 ),
                 onClick = onTogglePaused,
-                modifier = Modifier.width(140.dp)
-            )
+                    modifier = Modifier.weight(1f)
+                    )
+                }
+            }
         }
     }
 }
@@ -758,7 +895,7 @@ private fun QueueSummary(queue: List<QueueItem>) {
     Card(
         shape = MaterialTheme.shapes.large,
         colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.primaryContainer
+            containerColor = MaterialTheme.colorScheme.surface
         ),
         modifier = Modifier.fillMaxWidth()
     ) {
@@ -771,12 +908,14 @@ private fun QueueSummary(queue: List<QueueItem>) {
                     text = stringResource(R.string.queue_title),
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface,
                     modifier = Modifier.weight(1f)
                 )
                 Text(
                     text = "${(fraction * 100).roundToInt()}%",
-                    style = MaterialTheme.typography.headlineMedium,
-                    fontWeight = FontWeight.Bold
+                    color = MaterialTheme.colorScheme.onSurface,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold
                 )
             }
             Text(
@@ -811,7 +950,7 @@ private fun QueueCounts(queue: List<QueueItem>) {
         rows.forEachIndexed { index, (labelRes, count) ->
             Card(
                 shape = MaterialTheme.shapes.large,
-                colors = CardDefaults.cardColors(containerColor = containers[index]),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                 modifier = Modifier.weight(1f)
             ) {
                 Column(
@@ -821,13 +960,15 @@ private fun QueueCounts(queue: List<QueueItem>) {
                     Text(
                         text = stringResource(labelRes),
                         style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
                         softWrap = false
                     )
                     Text(
                         text = count.toString(),
                         style = MaterialTheme.typography.headlineSmall,
-                        fontWeight = FontWeight.Bold
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurface
                     )
                 }
             }
@@ -845,7 +986,7 @@ private fun QueueItemCard(
     Card(
         shape = MaterialTheme.shapes.large,
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
         modifier = Modifier.fillMaxWidth()
     ) {
         Row(
@@ -867,7 +1008,9 @@ private fun QueueItemCard(
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     EllipsisText(
                         text = item.image.fileName,
-                        style = MaterialTheme.typography.titleMedium,
+                        style = MaterialTheme.typography.titleMedium.copy(
+                            color = MaterialTheme.colorScheme.onSurface
+                        ),
                         fontWeight = FontWeight.SemiBold,
                         modifier = Modifier.weight(1f)
                     )

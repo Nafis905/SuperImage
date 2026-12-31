@@ -1,6 +1,8 @@
 package com.zhenxiang.superimage.settings
 
 import android.content.res.Configuration
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -39,10 +41,36 @@ fun SettingsPage(component: SettingsPageComponent) = Scaffold(
     topBar = { TopBar(component.navigation) },
     contentWindowInsets = WindowInsets.safeDrawing
 ) { padding ->
+    val waveColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.20f)
+    Canvas(modifier = Modifier.fillMaxSize()) {
+        val path = androidx.compose.ui.graphics.Path().apply {
+            moveTo(0f, size.height * 0.18f)
+            cubicTo(
+                size.width * 0.35f, size.height * 0.05f,
+                size.width * 0.55f, size.height * 0.30f,
+                size.width, size.height * 0.28f
+            )
+            lineTo(size.width, 0f)
+            lineTo(0f, 0f)
+            close()
+        }
+        drawPath(path, waveColor)
+        val path2 = androidx.compose.ui.graphics.Path().apply {
+            moveTo(0f, size.height)
+            cubicTo(
+                size.width * 0.30f, size.height * 0.86f,
+                size.width * 0.65f, size.height * 0.95f,
+                size.width, size.height * 0.82f
+            )
+            lineTo(size.width, size.height)
+            close()
+        }
+        drawPath(path2, waveColor.copy(alpha = 0.18f))
+    }
     LazyColumn(
         modifier = Modifier.padding(padding),
         contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+        verticalArrangement = Arrangement.spacedBy(2.dp)
     ) {
         item {
             SelectionPreferenceItem(
@@ -129,7 +157,7 @@ private fun TopBar(navigation: StackNavigation<RootComponent.Config>) = Row(
     }
     Text(
         text = stringResource(id = R.string.settings),
-        style = MaterialTheme.typography.titleLarge,
+        style = MaterialTheme.typography.titleMedium,
         fontWeight = FontWeight.SemiBold,
         color = MaterialTheme.colorScheme.onSurface
     )
@@ -159,8 +187,9 @@ private fun ListItem(
         if (leadingIcon != null) {
             Box(
                 modifier = Modifier
-                    .size(44.dp)
-                    .clip(MaterialTheme.shapes.medium),
+                    .size(40.dp)
+                    .clip(androidx.compose.foundation.shape.CircleShape)
+                    .background(MaterialTheme.colorScheme.surfaceVariant),
                 contentAlignment = Alignment.Center
             ) { leadingIcon() }
             Spacer(Modifier.width(12.dp))
@@ -179,6 +208,11 @@ private fun ListItem(
                 content = content
             )
         }
+        Text(
+            text = "›",
+            style = MaterialTheme.typography.titleLarge,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
     }
 }
 
