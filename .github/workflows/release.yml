@@ -30,6 +30,14 @@ jobs:
         with: { distribution: temurin, java-version: '11' }
       - uses: gradle/actions/setup-gradle@v5
         with: { validate-wrappers: false }
+      - name: Fixed debug key
+        env:
+          DEBUG_KEYSTORE_BASE64: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
+        run: |
+          if [ -n "$DEBUG_KEYSTORE_BASE64" ]; then
+            mkdir -p ~/.android
+            printf '%s' "$DEBUG_KEYSTORE_BASE64" | tr -d '[:space:]' | base64 -d > ~/.android/debug.keystore
+          fi
       - run: ./gradlew assembleFreeDebug assemblePlaystoreDebug testFreeDebugUnitTest testPlaystoreDebugUnitTest
       - uses: actions/upload-artifact@v7
         with:
